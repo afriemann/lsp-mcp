@@ -382,14 +382,85 @@ async def test_build_app_registers_ten_tools(config_file: Path) -> None:
     assert registered == expected
 
 
-async def test_tool_descriptions_follow_conventions(config_file: Path) -> None:
+_FIRST_WORD = {
+    "get_symbols_overview": "List",
+    "find_symbol": "Find",
+    "find_declaration": "Go",
+    "find_implementations": "List",
+    "find_referencing_symbols": "List",
+    "get_hover": "Get",
+    "get_call_hierarchy": "Show",
+    "replace_symbol_body": "Replace",
+    "rename_symbol": "Rename",
+    "get_diagnostics_for_file": "Get",
+}
+
+
+async def _descriptions(config_file: Path) -> dict[str, str]:
     app = build_app(config_path=str(config_file))
-    for t in await app.list_tools():
-        d = t.description or ""
-        assert d.startswith("Use "), t.name
-        assert "note" in d, t.name
-        if t.name not in {"replace_symbol_body", "rename_symbol"}:
-            assert "0-based" in d, t.name
+    return {t.name: t.description or "" for t in await app.list_tools()}
+
+
+async def test_tool_descriptions_are_at_most_250_chars(config_file: Path) -> None:
+    descriptions = await _descriptions(config_file)
+    assert set(descriptions) == set(_FIRST_WORD)
+    for name, text in descriptions.items():
+        assert len(text) <= 250, name
+
+
+async def test_tool_descriptions_open_with_expected_verb(config_file: Path) -> None:
+    descriptions = await _descriptions(config_file)
+    for name, verb in _FIRST_WORD.items():
+        assert descriptions[name].split()[0] == verb, name
+
+
+async def test_instructions_carry_server_wide_conventions(config_file: Path) -> None:
+    app = build_app(config_path=str(config_file))
+    instructions = app.instructions or ""
+    assert instructions
+    assert len(instructions) <= 600
+    for term in (
+        "absolute",
+        "0-based",
+        "note",
+        "Request failed",
+        "unprefixed",
+        "Class/method",
+        "get_symbols_overview",
+        "find_referencing_symbols",
+        "get_diagnostics_for_file",
+        "Check `note` first",
+    ):
+        assert term in instructions, term
+
+
+async def test_replace_symbol_body_describes_decorator_marker(
+    config_file: Path,
+) -> None:
+    descriptions = await _descriptions(config_file)
+    assert "'@'" in descriptions["replace_symbol_body"]
+
+
+async def test_call_hierarchy_describes_both_directions(config_file: Path) -> None:
+    text = (await _descriptions(config_file))["get_call_hierarchy"]
+    assert "incoming" in text
+    assert "outgoing" in text
+
+
+async def test_descriptions_drop_repeated_boilerplate(config_file: Path) -> None:
+    # Positions (0-based, 1-based Locations) are documented once in the server
+    # instructions; per-tool descriptions must not repeat that convention.
+    for name, text in (await _descriptions(config_file)).items():
+        assert "Failure signalling" not in text, name
+        assert "0-based" not in text, name
+
+
+async def test_descriptions_name_parameters_and_alternatives(config_file: Path) -> None:
+    descriptions = await _descriptions(config_file)
+    assert "file_path" in descriptions["find_declaration"]
+    assert "omit file_path" in descriptions["find_symbol"].lower()
+    assert "find-and-replace" in descriptions["rename_symbol"]
+    assert "grep" in descriptions["find_referencing_symbols"]
 
 
 async def test_find_symbol_schema_is_backward_compatible(config_file: Path) -> None:
